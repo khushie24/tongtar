@@ -87,3 +87,4 @@ th { background: var(--green-100); color: var(--green-900); }
 th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
 tbody tr:nth-child(even) { background: #f8fcf9; }
 @media (max-width: 800px) { .workspace { flex-direction: column; } .avail { width: auto; } }
+.trip.saving { opacity: .6; cursor: progress; }

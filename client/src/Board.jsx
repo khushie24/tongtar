@@ -10,12 +10,13 @@ const clamp = (v, max) => Math.min(Math.max(v, 0), max);
 
 export default function Board({ data, date, canEdit, reload }) {
   const { drivers, vehicles, customers, trips } = data;
+  const [moving, setMoving] = useState({}); // dropped trips still being saved
   const [filter, setFilter] = useState('');
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
   const vehicleName = Object.fromEntries(vehicles.map(v => [v._id, v.name]));
   const customerName = Object.fromEntries(customers.map(c => [c._id, c.name]));
-  const live = trips.filter(t => t.status !== 'cancelled');
+  const live = trips.map(t => moving[t._id] ? { ...t, ...moving[t._id], saving: true } : t).filter(t => t.status !== 'cancelled');
   const [fullDay, setFullDay] = useState(false);
   // Working hours by default, widened so that no trip is ever hidden.
   const first = fullDay ? 0 : Math.min(6, ...live.map(t => Math.floor(mins(t.start) / 60)));
@@ -33,14 +34,18 @@ export default function Board({ data, date, canEdit, reload }) {
     if (!canEdit) return;
     const [id, offset] = e.dataTransfer.getData('text/plain').split('|');
     const t = trips.find(x => x._id === id);
-    if (!t) return;
+    if (!t || moving[id]) return;
     const length = mins(t.end) - mins(t.start);
     const start = clamp(Math.round((at(e) - Number(offset)) / SNAP) * SNAP, DAY - SNAP - length);
+    if ((t.driver ?? null) === driverId && t.start === time(start)) return;
+    const change = { driver: driverId, start: time(start), end: time(start + length) };
+    setMoving(m => ({ ...m, [id]: change })); // show the move at once
+    setError('');
     try {
-      await api(`/trips/${id}`, { method: 'PATCH', body: { version: t.version, driver: driverId, start: time(start), end: time(start + length) } });
-      setError('');
+      await api(`/trips/${id}`, { method: 'PATCH', body: { version: t.version, ...change } });
     } catch (err) { setError(err.message); }
-    reload();
+    await reload(); // if the save was rejected, this puts the trip back
+    setMoving(({ [id]: done, ...rest }) => rest);
   }
 
   function create(e, driverId) {
@@ -70,7 +75,7 @@ export default function Board({ data, date, canEdit, reload }) {
             <div className="name" title={d.name}>{d.code && <b>{d.code}</b>} {d.name}</div>
             <div className="lane" style={grid} onClick={e => create(e, d._id)} onDragOver={e => e.preventDefault()} onDrop={e => drop(e, d._id)}>
               {live.filter(t => (t.driver ?? null) === d._id).map(t => (
-                <button key={t._id} className={`trip ${t.status}`} draggable={canEdit}
+                <button key={t._id} className={`trip ${t.status}${t.saving ? ' saving' : ''}`} draggable={canEdit && !t.saving}
                   style={{ left: left(mins(t.start)), width: width(mins(t.end) - mins(t.start)) }}
                   title={`${label(t.start)} - ${label(t.end)} ${customerName[t.customer] ?? ''}\n${t.pickup} → ${t.dropoff}\n${vehicleName[t.vehicle] ?? 'No vehicle'} · ${t.status}`}
                   onDragStart={e => {
@@ -78,7 +83,7 @@ export default function Board({ data, date, canEdit, reload }) {
                     const grab = ((e.clientX - e.currentTarget.getBoundingClientRect().left) / r.width) * span;
                     e.dataTransfer.setData('text/plain', `${t._id}|${grab}`);
                   }}
-                  onClick={() => setEditing(t)}>
+                  onClick={() => !t.saving && setEditing(t)}>
                   {label(t.start)} {t.dropoff || customerName[t.customer] || ''}
                 </button>
               ))}
