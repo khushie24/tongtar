@@ -29,17 +29,31 @@ export async function sendTripEmail({ trip, driver, vehicle, token }) {
     text: [`Hello ${driver.name},`, '', ...describe(trip, vehicle).map(([k, v]) => `${k}: ${v}`), '',
       'Open this link and press Confirm:', link, '', 'Tong Tar iScheduler'].join('\n')
   };
-  // Brevo sends over HTTPS, which works on hosts that block SMTP ports.
-  if (process.env.BREVO_API_KEY) {
-    const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+
+  // Mailjet sends over HTTPS, which works on hosts that block SMTP ports.
+  if (process.env.MAILJET_API_KEY && process.env.MAILJET_SECRET_KEY) {
+    const auth = Buffer.from(`${process.env.MAILJET_API_KEY}:${process.env.MAILJET_SECRET_KEY}`).toString('base64');
+    const r = await fetch('https://api.mailjet.com/v3.1/send', {
       method: 'POST', signal: AbortSignal.timeout(20000),
-      headers: { 'api-key': process.env.BREVO_API_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ sender: { email: process.env.MAIL_FROM, name: 'Tong Tar iScheduler' },
-        to: [{ email: message.to }], subject: message.subject, textContent: message.text })
+      headers: { Authorization: `Basic ${auth}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        Messages: [{
+          From: { Email: process.env.MAIL_FROM, Name: 'Tong Tar iScheduler' },
+          To: [{ Email: message.to, Name: driver.name }],
+          Subject: message.subject,
+          TextPart: message.text
+        }]
+      })
     });
-    if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.json().catch(() => ({}))).message ?? 'send failed'}`);
+    const data = await r.json().catch(() => ({}));
+    const msg = data.Messages?.[0];
+    if (!r.ok || msg?.Status === 'error') {
+      const reason = msg?.Errors?.[0]?.ErrorMessage ?? data.ErrorMessage ?? 'send failed';
+      throw new Error(`Mailjet ${r.status}: ${reason}`);
+    }
     return 'sent';
   }
+
   if (!process.env.SMTP_HOST) {
     console.log(`\n--- Email NOT sent (SMTP not set up) ---\nTo: ${message.to}\n${message.text}\n`);
     return 'logged';
