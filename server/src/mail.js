@@ -29,6 +29,17 @@ export async function sendTripEmail({ trip, driver, vehicle, token }) {
     text: [`Hello ${driver.name},`, '', ...describe(trip, vehicle).map(([k, v]) => `${k}: ${v}`), '',
       'Open this link and press Confirm:', link, '', 'Tong Tar iScheduler'].join('\n')
   };
+  // Brevo sends over HTTPS, which works on hosts that block SMTP ports.
+  if (process.env.BREVO_API_KEY) {
+    const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST', signal: AbortSignal.timeout(20000),
+      headers: { 'api-key': process.env.BREVO_API_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ sender: { email: process.env.MAIL_FROM, name: 'Tong Tar iScheduler' },
+        to: [{ email: message.to }], subject: message.subject, textContent: message.text })
+    });
+    if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.json().catch(() => ({}))).message ?? 'send failed'}`);
+    return 'sent';
+  }
   if (!process.env.SMTP_HOST) {
     console.log(`\n--- Email NOT sent (SMTP not set up) ---\nTo: ${message.to}\n${message.text}\n`);
     return 'logged';
